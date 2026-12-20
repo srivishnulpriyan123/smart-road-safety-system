@@ -1,0 +1,63 @@
+# Smart Road Safety System — Native Streamlit Light & Dark Theme Configuration
+# Streamlit 1.68+ applies [theme.light] in Light mode and [theme.dark] in Dark mode.
+
+[theme]
+base = "light"
+baseRadius = "10px"
+buttonRadius = "8px"
+showWidgetBorder = true
+showSidebarBorder = true
+
+[theme.light]
+primaryColor = "#2563EB"
+backgroundColor = "#F3F6FC"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#172033"
+borderColor = "#E2E8F0"
+dataframeBorderColor = "#E2E8F0"
+dataframeHeaderBackgroundColor = "#EEF2FA"
+dataframeHeaderTextColor = "#172033"
+codeBackgroundColor = "#EEF2FA"
+codeTextColor = "#1E3A8A"
+linkColor = "#2563EB"
+blueColor = "#2563EB"
+violetColor = "#6366F1"
+greenColor = "#16A34A"
+orangeColor = "#D97706"
+redColor = "#DC2626"
+grayColor = "#64748B"
+
+[theme.light.sidebar]
+primaryColor = "#2563EB"
+backgroundColor = "#EAF0FB"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#172033"
+borderColor = "#D6E1F2"
+codeBackgroundColor = "#FFFFFF"
+
+[theme.dark]
+primaryColor = "#3B82F6"
+backgroundColor = "#0F172A"
+secondaryBackgroundColor = "#1E293B"
+textColor = "#F1F5F9"
+borderColor = "#334155"
+dataframeBorderColor = "#334155"
+dataframeHeaderBackgroundColor = "#1E293B"
+dataframeHeaderTextColor = "#E2E8F0"
+codeBackgroundColor = "#0F172A"
+codeTextColor = "#93C5FD"
+linkColor = "#60A5FA"
+blueColor = "#3B82F6"
+violetColor = "#818CF8"
+greenColor = "#22C55E"
+orangeColor = "#F59E0B"
+redColor = "#EF4444"
+grayColor = "#94A3B8"
+
+[theme.dark.sidebar]
+primaryColor = "#60A5FA"
+backgroundColor = "#111827"
+secondaryBackgroundColor = "#1E293B"
+textColor = "#F1F5F9"
+borderColor = "#1F2937"
+codeBackgroundColor = "#0F172A"

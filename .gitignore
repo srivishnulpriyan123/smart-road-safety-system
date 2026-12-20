@@ -1,0 +1,67 @@
+# Python virtual environment
+.venv/
+venv/
+env/
+
+# Python cache and build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Streamlit secrets and environment variables
+.streamlit/secrets.toml
+.env
+.env.*
+!.env.example
+
+# Credentials, tokens, and private keys
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+secrets/
+
+# Logs, test caches, and runtime files
+*.log
+logs/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local runtime data & Docker volumes (keep folder structure via .gitkeep)
+pg_data/
+minio_data/
+redis_data/
+data/road_safety.db
+data/road_safety.db-shm
+data/road_safety.db-wal
+*.db
+*.sqlite
+*.sqlite3
+data/uploads/*
+!data/uploads/.gitkeep
+data/sample_videos/*
+!data/sample_videos/.gitkeep
+data/job_videos/*
+!data/job_videos/.gitkeep
+data/temp*
+*.mp4
+*.avi
+*.mov
+
+# YOLO model weights (large binary files; download or copy locally)
+data/models/*.pt
+data/models/*.onnx
+data/models/*.engine
+*.pt
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
