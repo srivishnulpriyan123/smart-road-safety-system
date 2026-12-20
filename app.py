@@ -42,6 +42,7 @@ from src.config import (
     HAZARD_CATEGORIES,
     HAZARD_STATUS_PENDING,
     HAZARD_STATUSES,
+    IS_STREAMLIT_CLOUD,
     MAX_IMAGE_SIZE_MB,
     MAX_VIDEO_UPLOAD_MB,
     NAV_SECTIONS,
@@ -67,6 +68,17 @@ from src.config import (
     ensure_directories,
 )
 from src.api_client import APIClientError, BackendAPIClient
+from src.cloud_runtime import (
+    cloud_create_hazard_report,
+    cloud_delete_hazard_photo,
+    cloud_get_hazard_counts,
+    cloud_list_hazards,
+    cloud_load_hazard_photo_bytes,
+    cloud_save_hazard_photo,
+    cloud_update_hazard_status,
+    is_cloud_db_configured,
+    is_cloud_s3_configured,
+)
 from src.database import (
     HazardValidationError,
     create_hazard_report,
@@ -144,6 +156,11 @@ def _use_api_backend() -> bool:
     return bool(API_BASE_URL)
 
 
+def _use_cloud_db() -> bool:
+    """Return True when a non-SQLite DATABASE_URL is configured without API_BASE_URL."""
+    return (not _use_api_backend()) and is_cloud_db_configured()
+
+
 def _get_api_client() -> BackendAPIClient:
     return BackendAPIClient(API_BASE_URL)
 
@@ -179,9 +196,27 @@ def bootstrap_runtime() -> dict:
                 "record_count": 0,
                 "error": str(exc),
             }
+    if _use_cloud_db():
+        try:
+            counts = cloud_get_hazard_counts()
+            return {
+                "initialized": True,
+                "mode": "cloud_db",
+                "path": "PostgreSQL",
+                "record_count": int(counts["total"]),
+                "error": None,
+            }
+        except Exception as exc:
+            return {
+                "initialized": False,
+                "mode": "cloud_db",
+                "path": "PostgreSQL",
+                "record_count": 0,
+                "error": str(exc),
+            }
     init_database(DB_PATH)
     status = get_database_status(DB_PATH)
-    status["mode"] = "local"
+    status["mode"] = "cloud_demo" if IS_STREAMLIT_CLOUD else "local"
     status["error"] = None
     return status
 
@@ -266,23 +301,35 @@ def render_sidebar(db_status: dict, primary_loaded: bool) -> str:
         st.divider()
         st.caption("SYSTEM READINESS")
         models = get_model_availability(primary_loaded=primary_loaded)
-        traffic_status = "Loaded + ByteTrack" if models.primary_model_active else "Not loaded"
+        traffic_status = "Loaded + ByteTrack" if models.primary_model_active else "Standby (lazy)"
         db_dot = "#16a34a" if db_status["initialized"] else "#dc2626"
         ai_dot = "#16a34a" if models.primary_model_active else "#d97706"
         pothole_dot = "#d97706" if models.pothole_model_present else "#64748b"
         pothole_text = "File found" if models.pothole_model_present else "Separate"
 
-        db_label = "Backend API" if db_status.get("mode") == "api" else "Database"
-        db_text = (
-            f"Connected ({db_status['record_count']})"
-            if db_status.get("mode") == "api" and db_status["initialized"]
-            else (
-                "Unreachable"
-                if db_status.get("mode") == "api"
-                else f"{'Ready' if db_status['initialized'] else 'Missing'} ({db_status['record_count']})"
-            )
+        mode = db_status.get("mode", "local")
+        db_label = (
+            "Backend API"
+            if mode == "api"
+            else ("Cloud DB" if mode == "cloud_db" else ("Demo DB" if mode == "cloud_demo" else "Database"))
         )
-        storage_text = "S3 / API" if db_status.get("mode") == "api" else STORAGE_BACKEND.upper()
+        if mode == "api":
+            db_text = f"Connected ({db_status['record_count']})" if db_status["initialized"] else "Unreachable"
+        elif mode == "cloud_db":
+            db_text = f"PostgreSQL ({db_status['record_count']})" if db_status["initialized"] else "Error"
+        elif mode == "cloud_demo":
+            db_text = f"Ephemeral ({db_status['record_count']})"
+        else:
+            db_text = f"{'Ready' if db_status['initialized'] else 'Missing'} ({db_status['record_count']})"
+
+        if mode == "api":
+            storage_text = "S3 / API"
+        elif mode == "cloud_db":
+            storage_text = "S3" if is_cloud_s3_configured() else "No S3"
+        elif mode == "cloud_demo":
+            storage_text = "Ephemeral"
+        else:
+            storage_text = STORAGE_BACKEND.upper()
 
         st.markdown(
             f"""
@@ -389,7 +436,13 @@ def render_sidebar(db_status: dict, primary_loaded: bool) -> str:
                             except APIClientError as exc:
                                 st.error(str(exc))
             else:
-                st.caption(
+                if IS_STREAMLIT_CLOUD:
+                    st.info(
+                        "Running in **Cloud Demo Mode** without a FastAPI backend (`API_BASE_URL`). "
+                        "Multi-user login, JWT sessions, and background video workers are disabled."
+                    )
+                else:
+                    st.caption(
                     "Running in **local standalone mode**. Set `API_BASE_URL` to enable "
                     "multi-user JWT login and RBAC via FastAPI."
                 )
@@ -1129,6 +1182,17 @@ def render_road_monitoring_page(
             f"**YOLO Model Not Loaded:** {model_error}\n\n"
             "You can still preview uploaded videos with OpenCV, but no AI detections or tracking will run."
         )
+    elif detector is None:
+        lazy_c1, lazy_c2 = st.columns([3.2, 1.0])
+        with lazy_c1:
+            st.info(
+                "**YOLO11n AI Model (Lazy Standby):** The model loads automatically when you upload a video, "
+                "or you can preload it now."
+            )
+        with lazy_c2:
+            if st.button("Load YOLO11n Model", key="rm_load_yolo_btn", width="stretch"):
+                st.session_state["rm_yolo_requested"] = True
+                st.rerun()
 
     # --- 2. Video Source & Clean Upload Section ---
     with st.container(border=True):
@@ -1890,6 +1954,7 @@ def render_hazard_reporting_page(db_status: dict) -> None:
     import html as _html
 
     use_api = _use_api_backend()
+    use_cloud_db = _use_cloud_db()
     api_client = _get_api_client() if use_api else None
     auth_token = st.session_state.get("auth_token")
     auth_user = st.session_state.get("auth_user") or {}
@@ -1901,8 +1966,18 @@ def render_hazard_reporting_page(db_status: dict) -> None:
     st.session_state.setdefault("hr_uploader_gen", 0)
 
     # --- 1. Page Header ---
-    source_badge_text = "FastAPI + Central DB" if use_api else "Local SQLite Database"
-    source_kpi_sub = "Central backend API" if use_api else "Saved in SQLite"
+    if use_api:
+        source_badge_text = "FastAPI + Central DB"
+        source_kpi_sub = "Central backend API"
+    elif use_cloud_db:
+        source_badge_text = "Cloud PostgreSQL"
+        source_kpi_sub = "Saved in PostgreSQL"
+    elif IS_STREAMLIT_CLOUD:
+        source_badge_text = "Cloud Demo (Ephemeral)"
+        source_kpi_sub = "Session / container SQLite"
+    else:
+        source_badge_text = "Local SQLite Database"
+        source_kpi_sub = "Saved in SQLite"
 
     if use_api:
         try:
@@ -1917,6 +1992,17 @@ def render_hazard_reporting_page(db_status: dict) -> None:
                 f"Central Hazard Backend unavailable: {exc}\n\n"
                 "Local SQLite fallback is intentionally disabled in API mode so data is never mixed."
             )
+            return
+    elif use_cloud_db:
+        try:
+            counts = cloud_get_hazard_counts()
+        except Exception as exc:
+            render_page_header(
+                "Hazard Reporting",
+                "Report road hazards and help protect other road users.",
+                "map_pin",
+            )
+            st.error(f"Cloud PostgreSQL database unavailable: {exc}")
             return
     else:
         counts = get_hazard_counts(DB_PATH)
@@ -1951,6 +2037,18 @@ def render_hazard_reporting_page(db_status: dict) -> None:
     if st.session_state["hr_submit_notice"]:
         st.success(st.session_state["hr_submit_notice"])
         st.session_state["hr_submit_notice"] = None
+
+    if IS_STREAMLIT_CLOUD and not use_api and not use_cloud_db:
+        st.info(
+            "**Cloud Demo Mode:** Hazard reports and uploaded photos are stored in ephemeral container "
+            "storage and reset when the Streamlit Cloud container sleeps or restarts. Configure "
+            "`DATABASE_URL` + `S3_*` (or `API_BASE_URL`) in Streamlit Secrets for permanent persistence."
+        )
+    elif use_cloud_db and not is_cloud_s3_configured():
+        st.warning(
+            "**Cloud DB Mode (No S3 Configured):** Reports persist in PostgreSQL, but photo uploads "
+            "require S3-compatible object storage (`S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`)."
+        )
 
     # --- 3. Filters Pre-read (shared cleanly by Map, Table & Details) ---
     all_reports_count = int(counts["total"])
@@ -2125,6 +2223,31 @@ def render_hazard_reporting_page(db_status: dict) -> None:
                     except APIClientError as exc:
                         _handle_api_auth_expiry(exc)
                         st.error(f"Could not save report: {exc}")
+            elif use_cloud_db:
+                saved_filename = None
+                try:
+                    if photo_upload is not None:
+                        saved_filename = cloud_save_hazard_photo(photo_bytes, photo_name)
+
+                    new_id = cloud_create_hazard_report(
+                        hazard_type=hazard_category,
+                        title=title,
+                        description=description,
+                        photo_path=saved_filename,
+                        latitude=lat_input,
+                        longitude=lon_input,
+                        reported_at=reported_at,
+                        status=HAZARD_STATUS_PENDING,
+                    )
+                    st.session_state["hr_last_submit_sig"] = submit_sig
+                    st.session_state["hr_uploader_gen"] += 1
+                    st.session_state["hr_submit_notice"] = (
+                        f"Hazard report **#{new_id}** ({hazard_category}) saved to Cloud PostgreSQL."
+                    )
+                    st.rerun()
+                except Exception as exc:
+                    cloud_delete_hazard_photo(saved_filename)
+                    st.error(f"Could not save report: {exc}")
             else:
                 saved_filename = None
                 try:
@@ -2194,6 +2317,15 @@ def render_hazard_reporting_page(db_status: dict) -> None:
             except APIClientError as exc:
                 _handle_api_auth_expiry(exc)
                 st.error(f"Could not load hazard reports from backend: {exc}")
+                filtered_reports = []
+        elif use_cloud_db:
+            try:
+                filtered_reports = cloud_list_hazards(
+                    category=category_filter,
+                    status=status_filter,
+                )
+            except Exception as exc:
+                st.error(f"Could not load hazard reports from PostgreSQL: {exc}")
                 filtered_reports = []
         else:
             filtered_reports = list_hazard_reports(
@@ -2416,6 +2548,18 @@ def render_hazard_reporting_page(db_status: dict) -> None:
                         except APIClientError as exc:
                             _handle_api_auth_expiry(exc)
                             st.error(str(exc))
+                elif use_cloud_db:
+                    try:
+                        updated = cloud_update_hazard_status(int(selected_report["id"]), new_status)
+                        if updated:
+                            st.session_state["hr_submit_notice"] = (
+                                f"Report **#{selected_report['id']}** status updated to **{new_status}**."
+                            )
+                            st.rerun()
+                        else:
+                            st.error("Report could not be updated.")
+                    except Exception as exc:
+                        st.error(str(exc))
                 else:
                     try:
                         updated = update_hazard_status(
@@ -2474,6 +2618,12 @@ def render_hazard_reporting_page(db_status: dict) -> None:
                         st.image(img_bytes, width="stretch", caption=f"Report #{selected_report['id']} photo")
                 except APIClientError as exc:
                     st.warning(f"Could not retrieve stored image from backend: {exc}")
+            elif use_cloud_db:
+                img_bytes = cloud_load_hazard_photo_bytes(stored_photo)
+                if img_bytes is None:
+                    st.warning("Stored image is unavailable in cloud object storage.")
+                else:
+                    st.image(img_bytes, width="stretch", caption=f"Report #{selected_report['id']} photo")
             else:
                 img_path = resolve_hazard_image_path(stored_photo)
                 if img_path is None:
@@ -2623,10 +2773,11 @@ def render_rider_alerts_page() -> None:
     st.session_state.setdefault("ra_manual_lon", "")
 
     use_api = _use_api_backend()
+    use_cloud_db = _use_cloud_db()
     api_client = _get_api_client() if use_api else None
     auth_token = st.session_state.get("auth_token")
 
-    # Always read latest active hazard reports (FastAPI in multi-user mode; SQLite locally).
+    # Always read latest active hazard reports (FastAPI, Cloud PostgreSQL, or local SQLite).
     if use_api:
         try:
             all_reports = api_client.list_hazards(token=auth_token)
@@ -2641,6 +2792,17 @@ def render_rider_alerts_page() -> None:
                 f"Central Hazard Backend unavailable: {exc}\n\n"
                 "Local SQLite fallback is intentionally disabled in API mode so data is never mixed."
             )
+            return
+    elif use_cloud_db:
+        try:
+            all_reports = cloud_list_hazards()
+        except Exception as exc:
+            render_page_header(
+                "Rider Safety Alerts",
+                "Stay informed about nearby road hazards and dangerous locations.",
+                "shield",
+            )
+            st.error(f"Cloud PostgreSQL database unavailable: {exc}")
             return
     else:
         all_reports = list_hazard_reports(db_path=DB_PATH)
@@ -3055,6 +3217,12 @@ def render_rider_alerts_page() -> None:
                                     st.caption("Attached photo is unavailable in storage.")
                             except APIClientError:
                                 st.caption("Photo unavailable from backend.")
+                        elif use_cloud_db:
+                            img_bytes = cloud_load_hazard_photo_bytes(photo)
+                            if img_bytes is not None:
+                                st.image(img_bytes, width="stretch", caption=f"Report #{h['id']} photo")
+                            else:
+                                st.caption("Attached photo is unavailable in cloud storage.")
                         else:
                             img_path = resolve_hazard_image_path(photo)
                             if img_path is not None:
@@ -3130,8 +3298,15 @@ def main() -> None:
     db_status = bootstrap_runtime()
 
     render_hero(APP_TITLE, APP_SUBTITLE, APP_STAGE)
-    detector, model_error = try_get_yolo_detector()
-    selected_page = render_sidebar(db_status, primary_loaded=detector is not None)
+    active_nav = st.session_state.get("nav_section", NAV_SECTIONS[0])
+    detector, model_error = None, None
+    if active_nav == "Road Monitoring" and (
+        st.session_state.get("rm_yolo_requested")
+        or st.session_state.get("rm_video_sig") is not None
+        or st.session_state.get("rm_state") in (MONITOR_RUNNING, MONITOR_PAUSED)
+    ):
+        detector, model_error = try_get_yolo_detector()
+    selected_page = render_sidebar(db_status, primary_loaded=detector is not None and detector.is_loaded)
 
     if selected_page == "Road Monitoring":
         render_road_monitoring_page(detector=detector, model_error=model_error)

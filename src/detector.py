@@ -266,6 +266,13 @@ class YOLOTrafficDetector:
                 loaded = YOLO(str(self.model_path))
                 self.model = loaded
                 self.load_error = None
+            except MemoryError as exc:
+                message = (
+                    f"Insufficient memory to load YOLO model '{self.model_name}'. "
+                    "Running in video-preview mode without AI inference."
+                )
+                self.load_error = message
+                raise DetectionError(message) from exc
             except Exception as exc:
                 message = (
                     f"Failed to load YOLO model '{self.model_name}' from '{self.model_path}'. "

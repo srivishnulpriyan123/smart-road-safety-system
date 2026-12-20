@@ -8,6 +8,21 @@ GPS calculations are performed in Stage 1.
 import os
 from pathlib import Path
 
+
+def _get_setting(key: str, default: str = "") -> str:
+    """Read config from environment variables first, then Streamlit Secrets if available."""
+    val = os.getenv(key)
+    if val is not None and str(val).strip() != "":
+        return str(val).strip()
+    try:
+        import streamlit as st
+        secrets = getattr(st, "secrets", None)
+        if secrets is not None and key in secrets:
+            return str(secrets[key]).strip()
+    except Exception:
+        pass
+    return default
+
 # --- Project Directories ---
 BASE_DIR: Path = Path(__file__).resolve().parent.parent
 DATA_DIR: Path = BASE_DIR / "data"
@@ -207,7 +222,13 @@ DEMO_LOCATION_LAT = 12.971600
 DEMO_LOCATION_LON = 77.594600
 
 # --- Stage 8: Multi-User, Security, Storage & Deployment Configuration ---
-APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+APP_ENV = _get_setting("APP_ENV", "development").lower()
+CLOUD_DEMO_MODE = _get_setting("CLOUD_DEMO_MODE", "false").lower() in ("1", "true", "yes")
+IS_STREAMLIT_CLOUD = (
+    CLOUD_DEMO_MODE
+    or bool(os.getenv("STREAMLIT_SHARING_MODE"))
+    or "/mount/src" in str(BASE_DIR).replace("\\", "/")
+)
 
 # Stage 8.1: Upload limits & temp video TTL
 MAX_VIDEO_UPLOAD_MB = float(os.getenv("MAX_VIDEO_UPLOAD_MB", "100"))
@@ -216,20 +237,20 @@ MAX_IMAGE_PIXELS = int(os.getenv("MAX_IMAGE_PIXELS", "25000000"))
 SQLITE_BUSY_TIMEOUT_MS = int(os.getenv("SQLITE_BUSY_TIMEOUT_MS", "5000"))
 
 # Stage 8.2: Database URL (SQLite default for dev/tests; PostgreSQL in production)
-DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH.as_posix()}").strip()
-DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "5"))
-DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "10"))
+DATABASE_URL = _get_setting("DATABASE_URL", f"sqlite:///{DB_PATH.as_posix()}")
+DB_POOL_SIZE = int(_get_setting("DB_POOL_SIZE", "5"))
+DB_MAX_OVERFLOW = int(_get_setting("DB_MAX_OVERFLOW", "10"))
 
 # Stage 8.3: Centralized Object Storage (local | s3)
-STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local").strip().lower()
-S3_BUCKET = os.getenv("S3_BUCKET", "smart-road-safety").strip()
-S3_REGION = os.getenv("S3_REGION", "us-east-1").strip()
-S3_ENDPOINT_URL = os.getenv("S3_ENDPOINT_URL", "").strip() or None
-S3_ACCESS_KEY_ID = os.getenv("S3_ACCESS_KEY_ID", "").strip() or None
-S3_SECRET_ACCESS_KEY = os.getenv("S3_SECRET_ACCESS_KEY", "").strip() or None
-S3_HAZARD_PREFIX = os.getenv("S3_HAZARD_PREFIX", "hazards/").strip()
-S3_VIDEO_PREFIX = os.getenv("S3_VIDEO_PREFIX", "videos/").strip()
-S3_PRESIGN_EXPIRES_S = int(os.getenv("S3_PRESIGN_EXPIRES_S", "300"))
+STORAGE_BACKEND = _get_setting("STORAGE_BACKEND", "local").lower()
+S3_BUCKET = _get_setting("S3_BUCKET", "smart-road-safety")
+S3_REGION = _get_setting("S3_REGION", "us-east-1")
+S3_ENDPOINT_URL = _get_setting("S3_ENDPOINT_URL", "") or None
+S3_ACCESS_KEY_ID = _get_setting("S3_ACCESS_KEY_ID", "") or None
+S3_SECRET_ACCESS_KEY = _get_setting("S3_SECRET_ACCESS_KEY", "") or None
+S3_HAZARD_PREFIX = _get_setting("S3_HAZARD_PREFIX", "hazards/")
+S3_VIDEO_PREFIX = _get_setting("S3_VIDEO_PREFIX", "videos/")
+S3_PRESIGN_EXPIRES_S = int(_get_setting("S3_PRESIGN_EXPIRES_S", "300"))
 
 # Stage 8.4: Authentication, RBAC & Privacy
 ROLE_CITIZEN = "citizen"
@@ -238,14 +259,14 @@ ROLE_ADMIN = "admin"
 USER_ROLES = (ROLE_CITIZEN, ROLE_MODERATOR, ROLE_ADMIN)
 
 # Never ship a hardcoded production secret; generate ephemeral dev secret if unset.
-AUTH_SECRET_KEY = os.getenv("AUTH_SECRET_KEY", "").strip()
-JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256").strip()
-JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "60"))
-MIN_PASSWORD_LENGTH = int(os.getenv("MIN_PASSWORD_LENGTH", "8"))
-PUBLIC_COORD_DECIMALS = int(os.getenv("PUBLIC_COORD_DECIMALS", "3"))
+AUTH_SECRET_KEY = _get_setting("AUTH_SECRET_KEY", "")
+JWT_ALGORITHM = _get_setting("JWT_ALGORITHM", "HS256")
+JWT_EXPIRE_MINUTES = int(_get_setting("JWT_EXPIRE_MINUTES", "60"))
+MIN_PASSWORD_LENGTH = int(_get_setting("MIN_PASSWORD_LENGTH", "8"))
+PUBLIC_COORD_DECIMALS = int(_get_setting("PUBLIC_COORD_DECIMALS", "3"))
 
 # Stage 8.5: FastAPI Backend & Security Headers
-API_BASE_URL = os.getenv("API_BASE_URL", "").strip().rstrip("/")
+API_BASE_URL = _get_setting("API_BASE_URL", "").rstrip("/")
 CORS_ORIGINS = tuple(
     origin.strip()
     for origin in os.getenv("CORS_ORIGINS", "http://localhost:8501,http://127.0.0.1:8501").split(",")

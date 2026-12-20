@@ -116,6 +116,37 @@ streamlit run app.py
 
 ---
 
+## Setup & Run (Streamlit Community Cloud)
+
+1. Push this repository to GitHub: `srivishnulpriyan123/smart-road-safety-system` (branch `main`).
+2. In [Streamlit Community Cloud](https://share.streamlit.io/), click **New app** and configure:
+   - **Repository:** `srivishnulpriyan123/smart-road-safety-system`
+   - **Branch:** `main`
+   - **Main file path:** `app.py`
+   - **Python version:** `3.12` (recommended)
+3. **Runtime Modes on Streamlit Cloud:**
+   - **Cloud Demo Mode (Zero Configuration):** Works immediately without Docker Compose, PostgreSQL, Redis, or MinIO.
+     - YOLO11n loads **lazily** when you upload a video or click **Load YOLO11n Model**.
+     - Hazard reports and uploaded photos use **ephemeral container storage** (data resets when the app sleeps or restarts).
+     - Multi-user JWT login/registration and background RQ workers are disabled in demo mode.
+   - **Persistent Cloud Mode (Recommended for persistent reports & images):** Open **App Settings → Secrets** and add either an external FastAPI backend (`API_BASE_URL`) **or** a managed PostgreSQL database (e.g., Neon/Supabase) + S3-compatible object storage:
+
+```toml
+# Option A: Direct Cloud PostgreSQL + S3/R2 Persistence (no FastAPI server needed)
+DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@HOST:5432/DBNAME?sslmode=require"
+STORAGE_BACKEND = "s3"
+S3_BUCKET = "your-hazard-bucket"
+S3_REGION = "us-east-1"
+S3_ENDPOINT_URL = "https://your-s3-or-r2-endpoint"
+S3_ACCESS_KEY_ID = "replace_with_access_key"
+S3_SECRET_ACCESS_KEY = "replace_with_secret_key"
+
+# Option B: Connect to an externally hosted FastAPI backend instead
+# API_BASE_URL = "https://your-fastapi-backend.example.com"
+```
+
+---
+
 ## Setup & Run (Full Multi-User Stack — Docker Compose)
 
 ```powershell

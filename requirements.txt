@@ -13,7 +13,7 @@ pillow>=10.0.0
 # --- Stage 2+: Computer Vision & Lightweight YOLO (Not used yet in Stage 1) ---
 # Standard YOLO weights detect people & vehicles, NOT potholes.
 # Pothole detection uses a separate optional custom .pt weight file.
-opencv-python>=4.10.0
+opencv-python-headless>=4.10.0
 ultralytics>=8.3.0
 numpy>=1.26.0
 lap>=0.5.12  # Required by Ultralytics ByteTrack linear assignment
