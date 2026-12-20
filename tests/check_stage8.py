@@ -667,6 +667,73 @@ def _test_postgres_url_and_cloud_runtime_schema(tmp: Path) -> None:
             cr.S3_HAZARD_PREFIX,
             cr._CLOUD_S3_PROVIDER,
         ) = orig_s3_vals
+        cr._CLOUD_S3_SIGNATURE = None
+
+    # 4. Dynamic Streamlit Secrets lookup (top-level, nested [s3]/[supabase], env priority, refresh).
+    import streamlit as st
+    from unittest.mock import patch
+    from src.config import get_setting
+
+    orig_sig = cr._CLOUD_S3_SIGNATURE
+    try:
+        cr._CLOUD_S3_PROVIDER = None
+        cr._CLOUD_S3_SIGNATURE = None
+        # Missing settings -> not configured
+        with patch.dict(os.environ, {}, clear=False):
+            for k in ("STORAGE_BACKEND", "S3_BUCKET", "S3_REGION", "S3_ENDPOINT_URL", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"):
+                os.environ.pop(k, None)
+            with patch.object(st, "secrets", {}):
+                assert cr.is_cloud_s3_configured() is False
+                assert cr.get_cloud_s3_storage() is None
+
+            # Nested [supabase] section works when top-level is absent
+            nested_secrets = {
+                "supabase": {
+                    "STORAGE_BACKEND": "s3",
+                    "S3_BUCKET": "nested-bucket",
+                    "S3_REGION": "ap-south-1",
+                    "S3_ENDPOINT_URL": "https://nested.storage.supabase.co/storage/v1/s3",
+                    "S3_ACCESS_KEY_ID": "nested-key",
+                    "S3_SECRET_ACCESS_KEY": "nested-secret",
+                }
+            }
+            with patch.object(st, "secrets", nested_secrets):
+                assert cr.is_cloud_s3_configured() is True
+                p1 = cr.get_cloud_s3_storage()
+                assert p1 is not None and p1.bucket == "nested-bucket"
+                # Unchanged config reuses same provider instance
+                assert cr.get_cloud_s3_storage() is p1
+
+            # Updating secrets refreshes the cached provider automatically
+            updated_secrets = {
+                "STORAGE_BACKEND": "s3",
+                "S3_BUCKET": "refreshed-bucket",
+                "S3_REGION": "us-east-1",
+                "S3_ENDPOINT_URL": "https://refreshed.storage.supabase.co/storage/v1/s3",
+                "S3_ACCESS_KEY_ID": "top-key",
+                "S3_SECRET_ACCESS_KEY": "top-secret",
+            }
+            with patch.object(st, "secrets", updated_secrets):
+                p2 = cr.get_cloud_s3_storage()
+                assert p2 is not None and p2 is not p1 and p2.bucket == "refreshed-bucket"
+
+                # Environment variables take priority over Streamlit Secrets
+                with patch.dict(os.environ, {"S3_BUCKET": "env-override-bucket"}):
+                    assert get_setting("S3_BUCKET") == "env-override-bucket"
+                    p3 = cr.get_cloud_s3_storage()
+                    assert p3 is not None and p3 is not p2 and p3.bucket == "env-override-bucket"
+    finally:
+        (
+            cr.STORAGE_BACKEND,
+            cr.S3_BUCKET,
+            cr.S3_REGION,
+            cr.S3_ENDPOINT_URL,
+            cr.S3_ACCESS_KEY_ID,
+            cr.S3_SECRET_ACCESS_KEY,
+            cr.S3_HAZARD_PREFIX,
+            cr._CLOUD_S3_PROVIDER,
+        ) = orig_s3_vals
+        cr._CLOUD_S3_SIGNATURE = orig_sig
 
 
 def main() -> None:

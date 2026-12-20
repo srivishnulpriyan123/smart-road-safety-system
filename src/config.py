@@ -5,23 +5,37 @@ This file defines paths and constants only. No YOLO model is loaded and no
 GPS calculations are performed in Stage 1.
 """
 
+from collections.abc import Mapping
 import os
 from pathlib import Path
 
 
-def _get_setting(key: str, default: str = "") -> str:
-    """Read config from environment variables first, then Streamlit Secrets if available."""
+def get_setting(key: str, default: str = "") -> str:
+    """Read config from environment variables first, then Streamlit Secrets (top-level or nested)."""
     val = os.getenv(key)
     if val is not None and str(val).strip() != "":
         return str(val).strip()
     try:
         import streamlit as st
         secrets = getattr(st, "secrets", None)
-        if secrets is not None and key in secrets:
-            return str(secrets[key]).strip()
+        if secrets is not None:
+            if key in secrets:
+                sec_val = str(secrets[key]).strip()
+                if sec_val != "":
+                    return sec_val
+            for section_name in ("s3", "storage", "supabase"):
+                if section_name in secrets:
+                    section = secrets[section_name]
+                    if isinstance(section, Mapping) and key in section:
+                        nested_val = str(section[key]).strip()
+                        if nested_val != "":
+                            return nested_val
     except Exception:
         pass
     return default
+
+
+_get_setting = get_setting
 
 # --- Project Directories ---
 BASE_DIR: Path = Path(__file__).resolve().parent.parent

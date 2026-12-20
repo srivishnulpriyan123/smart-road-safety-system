@@ -19,17 +19,37 @@ from src.config import (
     S3_BUCKET,
     S3_ENDPOINT_URL,
     S3_HAZARD_PREFIX,
-    S3_PRESIGN_EXPIRES_S,
     S3_REGION,
     S3_SECRET_ACCESS_KEY,
-    S3_VIDEO_PREFIX,
     STORAGE_BACKEND,
+    get_setting,
 )
 from src.repository import DatabaseManager, HazardRepository
 from src.storage import S3StorageProvider, StorageValidationError, sanitize_hazard_image
 
 _CLOUD_DB_MANAGER: Optional[DatabaseManager] = None
 _CLOUD_S3_PROVIDER: Optional[S3StorageProvider] = None
+_CLOUD_S3_SIGNATURE: Optional[Tuple[object, ...]] = None
+
+
+def _resolve_s3_config() -> Dict[str, Optional[str]]:
+    """Resolve S3 settings dynamically from env / Streamlit Secrets, with module fallback."""
+    backend = (get_setting("STORAGE_BACKEND", "") or STORAGE_BACKEND or "local").strip().lower()
+    bucket = (get_setting("S3_BUCKET", "") or S3_BUCKET or "").strip()
+    region = (get_setting("S3_REGION", "") or S3_REGION or "us-east-1").strip()
+    endpoint_url = (get_setting("S3_ENDPOINT_URL", "") or S3_ENDPOINT_URL or "").strip() or None
+    access_key = (get_setting("S3_ACCESS_KEY_ID", "") or S3_ACCESS_KEY_ID or "").strip() or None
+    secret_key = (get_setting("S3_SECRET_ACCESS_KEY", "") or S3_SECRET_ACCESS_KEY or "").strip() or None
+    prefix = (get_setting("S3_HAZARD_PREFIX", "") or S3_HAZARD_PREFIX or "hazards/").strip()
+    return {
+        "backend": backend,
+        "bucket": bucket,
+        "region": region,
+        "endpoint_url": endpoint_url,
+        "access_key": access_key,
+        "secret_key": secret_key,
+        "prefix": prefix,
+    }
 
 
 def is_cloud_db_configured() -> bool:
@@ -42,9 +62,10 @@ def is_cloud_db_configured() -> bool:
 
 def is_cloud_s3_configured() -> bool:
     """Return True when S3-compatible object storage credentials are configured."""
-    if STORAGE_BACKEND == "s3" and S3_BUCKET and S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY:
+    cfg = _resolve_s3_config()
+    if cfg["backend"] == "s3" and cfg["bucket"] and cfg["access_key"] and cfg["secret_key"]:
         return True
-    return bool(S3_BUCKET and S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY and S3_ENDPOINT_URL)
+    return bool(cfg["bucket"] and cfg["access_key"] and cfg["secret_key"] and cfg["endpoint_url"])
 
 
 def get_cloud_repository() -> HazardRepository:
@@ -58,19 +79,31 @@ def get_cloud_repository() -> HazardRepository:
 
 
 def get_cloud_s3_storage() -> Optional[S3StorageProvider]:
-    """Return a cached S3StorageProvider when S3 credentials are configured."""
-    global _CLOUD_S3_PROVIDER
+    """Return a cached S3StorageProvider, refreshing automatically if settings change."""
+    global _CLOUD_S3_PROVIDER, _CLOUD_S3_SIGNATURE
     if not is_cloud_s3_configured():
+        _CLOUD_S3_PROVIDER = None
+        _CLOUD_S3_SIGNATURE = None
         return None
-    if _CLOUD_S3_PROVIDER is None:
+    cfg = _resolve_s3_config()
+    sig = (
+        cfg["bucket"],
+        cfg["prefix"],
+        cfg["endpoint_url"],
+        cfg["region"],
+        cfg["access_key"],
+        cfg["secret_key"],
+    )
+    if _CLOUD_S3_PROVIDER is None or _CLOUD_S3_SIGNATURE != sig:
         _CLOUD_S3_PROVIDER = S3StorageProvider(
-            bucket=S3_BUCKET,
-            prefix=S3_HAZARD_PREFIX,
-            endpoint_url=S3_ENDPOINT_URL,
-            region_name=S3_REGION,
-            access_key_id=S3_ACCESS_KEY_ID,
-            secret_access_key=S3_SECRET_ACCESS_KEY,
+            bucket=str(cfg["bucket"]),
+            prefix=str(cfg["prefix"]),
+            endpoint_url=cfg["endpoint_url"],
+            region_name=str(cfg["region"]),
+            access_key_id=cfg["access_key"],
+            secret_access_key=cfg["secret_key"],
         )
+        _CLOUD_S3_SIGNATURE = sig
     return _CLOUD_S3_PROVIDER
 
 
