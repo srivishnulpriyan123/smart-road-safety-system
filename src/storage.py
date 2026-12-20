@@ -269,7 +269,10 @@ class S3StorageProvider(StorageProvider):
         kwargs = {
             "service_name": "s3",
             "region_name": self.region_name,
-            "config": Config(signature_version="s3v4"),
+            "config": Config(
+                signature_version="s3v4",
+                s3={"addressing_style": "path"},
+            ),
         }
         if self.endpoint_url:
             kwargs["endpoint_url"] = self.endpoint_url

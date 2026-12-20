@@ -615,6 +615,59 @@ def _test_postgres_url_and_cloud_runtime_schema(tmp: Path) -> None:
         cr._CLOUD_DB_MANAGER = orig_mgr
         cr.DATABASE_URL = orig_url
 
+    # 3. Cloud S3 provider construction (path-style addressing) + upload/retrieval/delete via mocked S3.
+    orig_s3_vals = (
+        cr.STORAGE_BACKEND,
+        cr.S3_BUCKET,
+        cr.S3_REGION,
+        cr.S3_ENDPOINT_URL,
+        cr.S3_ACCESS_KEY_ID,
+        cr.S3_SECRET_ACCESS_KEY,
+        cr.S3_HAZARD_PREFIX,
+        cr._CLOUD_S3_PROVIDER,
+    )
+    try:
+        cr.STORAGE_BACKEND = "s3"
+        cr.S3_BUCKET = "road-safety-photos"
+        cr.S3_REGION = "ap-south-1"
+        cr.S3_ENDPOINT_URL = "https://demo-ref.storage.supabase.co/storage/v1/s3"
+        cr.S3_ACCESS_KEY_ID = "mock-access-key"
+        cr.S3_SECRET_ACCESS_KEY = "mock-secret-key"
+        cr.S3_HAZARD_PREFIX = "hazards/"
+        cr._CLOUD_S3_PROVIDER = None
+
+        provider = cr.get_cloud_s3_storage()
+        assert provider is not None
+        assert provider.bucket == "road-safety-photos"
+        assert provider.region_name == "ap-south-1"
+        assert provider.endpoint_url == "https://demo-ref.storage.supabase.co/storage/v1/s3"
+        boto_client = provider._get_client()
+        assert boto_client._client_config.s3.get("addressing_style") == "path"
+
+        # Swap in-memory S3 mock client for upload, retrieval & delete verification.
+        mock_s3 = _InMemoryS3Client()
+        provider._client = mock_s3
+        jpg_bytes = _make_jpeg_with_exif()
+        key = cr.cloud_save_hazard_photo(jpg_bytes, "supabase_test.jpg")
+        assert key.startswith("hazards/hazard_") and key.endswith(".jpg")
+        assert mock_s3.acls[("road-safety-photos", key)] == "private"
+
+        loaded = cr.cloud_load_hazard_photo_bytes(key)
+        assert loaded is not None and len(loaded) > 0
+        cr.cloud_delete_hazard_photo(key)
+        assert cr.cloud_load_hazard_photo_bytes(key) is None
+    finally:
+        (
+            cr.STORAGE_BACKEND,
+            cr.S3_BUCKET,
+            cr.S3_REGION,
+            cr.S3_ENDPOINT_URL,
+            cr.S3_ACCESS_KEY_ID,
+            cr.S3_SECRET_ACCESS_KEY,
+            cr.S3_HAZARD_PREFIX,
+            cr._CLOUD_S3_PROVIDER,
+        ) = orig_s3_vals
+
 
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp_str:

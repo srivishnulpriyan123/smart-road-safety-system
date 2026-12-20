@@ -65,13 +65,11 @@ def get_cloud_s3_storage() -> Optional[S3StorageProvider]:
     if _CLOUD_S3_PROVIDER is None:
         _CLOUD_S3_PROVIDER = S3StorageProvider(
             bucket=S3_BUCKET,
-            region=S3_REGION,
+            prefix=S3_HAZARD_PREFIX,
             endpoint_url=S3_ENDPOINT_URL,
+            region_name=S3_REGION,
             access_key_id=S3_ACCESS_KEY_ID,
             secret_access_key=S3_SECRET_ACCESS_KEY,
-            prefix=S3_HAZARD_PREFIX,
-            video_prefix=S3_VIDEO_PREFIX,
-            presign_expires_s=S3_PRESIGN_EXPIRES_S,
         )
     return _CLOUD_S3_PROVIDER
 
@@ -93,8 +91,8 @@ def cloud_save_hazard_photo(photo_bytes: bytes, original_name: str) -> str:
             "Configure S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY in Streamlit Secrets, "
             "or submit the report without a photo."
         )
-    clean_bytes, _ext = sanitize_hazard_image(photo_bytes, original_name)
-    return s3.save_hazard_photo(clean_bytes, original_name)
+    clean_bytes, _suffix, _content_type = sanitize_hazard_image(photo_bytes, original_name)
+    return s3.upload_image(clean_bytes, original_name)
 
 
 def cloud_delete_hazard_photo(photo_key: Optional[str]) -> None:
@@ -115,7 +113,7 @@ def cloud_load_hazard_photo_bytes(photo_key: Optional[str]) -> Optional[bytes]:
     if s3 is None:
         return None
     try:
-        return s3.read_hazard_photo(photo_key)
+        return s3.get_image_bytes(photo_key)
     except Exception:
         return None
 
