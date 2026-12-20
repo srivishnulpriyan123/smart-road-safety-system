@@ -115,6 +115,10 @@ def cloud_list_hazards(category: str = "All", status: str = "All") -> List[dict]
     return get_cloud_repository().list(category=category, status=status)
 
 
+def cloud_get_hazard_report(hazard_id: int) -> Optional[dict]:
+    return get_cloud_repository().get(int(hazard_id))
+
+
 def cloud_save_hazard_photo(photo_bytes: bytes, original_name: str) -> str:
     """Sanitize and store a hazard photo in S3-compatible object storage."""
     s3 = get_cloud_s3_storage()

@@ -572,6 +572,7 @@ def _test_stage_8_5_and_8_6_fastapi_and_worker(tmp: Path) -> None:
 
 
 def _test_postgres_url_and_cloud_runtime_schema(tmp: Path) -> None:
+    from unittest.mock import patch
     import src.cloud_runtime as cr
     from src.repository import normalize_database_url
 
@@ -607,8 +608,13 @@ def _test_postgres_url_and_cloud_runtime_schema(tmp: Path) -> None:
         assert hid > 0
         assert cr.cloud_get_hazard_counts()["total"] == 1
         assert len(cr.cloud_list_hazards(category="Pothole", status="Pending")) == 1
+        fetched = cr.cloud_get_hazard_report(hid)
+        assert fetched is not None and int(fetched["id"]) == hid
+        assert fetched["title"] == "Cloud schema test"
         assert cr.cloud_update_hazard_status(hid, "Verified") is True
         assert cr.cloud_get_hazard_counts()["verified"] == 1
+        fetched_after = cr.cloud_get_hazard_report(hid)
+        assert fetched_after is not None and fetched_after["status"] == "Verified"
     finally:
         if cr._CLOUD_DB_MANAGER is not None:
             cr._CLOUD_DB_MANAGER.dispose()
@@ -654,6 +660,50 @@ def _test_postgres_url_and_cloud_runtime_schema(tmp: Path) -> None:
 
         loaded = cr.cloud_load_hazard_photo_bytes(key)
         assert loaded is not None and len(loaded) > 0
+
+        # End-to-end Streamlit AppTest in Cloud DB + S3 mode:
+        # Submit report with photo -> select on Hazard Reporting -> verify details, photo & status update.
+        from streamlit.testing.v1 import AppTest
+
+        cloud_ui_db = tmp / "cloud_ui_test.db"
+        orig_ui_url = cr.DATABASE_URL
+        orig_ui_mgr = cr._CLOUD_DB_MANAGER
+        orig_is_cloud_db = cr.is_cloud_db_configured
+        try:
+            cr.DATABASE_URL = f"sqlite:///{cloud_ui_db.as_posix()}"
+            cr._CLOUD_DB_MANAGER = None
+            cr.is_cloud_db_configured = lambda: True
+
+            ui_hid = cr.cloud_create_hazard_report(
+                hazard_type="Pothole",
+                title="Cloud UI Verification Pothole",
+                description="Submitted in Cloud DB + S3 mode",
+                photo_path=key,
+                latitude=12.9716,
+                longitude=77.5946,
+            )
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("API_BASE_URL", None)
+                at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=25).run()
+                next(b for b in at.sidebar.button if b.key == "nav_btn_Hazard Reporting").click().run()
+                assert not at.exception, at.exception
+                warnings_text = " ".join(w.value for w in at.warning)
+                assert "Selected report could not be found" not in warnings_text, warnings_text
+                md_text = " ".join(m.value for m in at.markdown)
+                assert "Cloud UI Verification Pothole" in md_text, "Expected cloud report title in UI"
+
+                # Update status to Verified via UI control
+                sb = next(s for s in at.selectbox if s.key == f"hr_new_status_{ui_hid}")
+                sb.set_value("Verified").run()
+                next(b for b in at.button if b.key == f"hr_update_status_btn_{ui_hid}").click().run()
+                assert cr.cloud_get_hazard_report(ui_hid)["status"] == "Verified"
+        finally:
+            if cr._CLOUD_DB_MANAGER is not None:
+                cr._CLOUD_DB_MANAGER.dispose()
+            cr._CLOUD_DB_MANAGER = orig_ui_mgr
+            cr.DATABASE_URL = orig_ui_url
+            cr.is_cloud_db_configured = orig_is_cloud_db
+
         cr.cloud_delete_hazard_photo(key)
         assert cr.cloud_load_hazard_photo_bytes(key) is None
     finally:
@@ -671,7 +721,6 @@ def _test_postgres_url_and_cloud_runtime_schema(tmp: Path) -> None:
 
     # 4. Dynamic Streamlit Secrets lookup (top-level, nested [s3]/[supabase], env priority, refresh).
     import streamlit as st
-    from unittest.mock import patch
     from src.config import get_setting
 
     orig_sig = cr._CLOUD_S3_SIGNATURE

@@ -72,6 +72,7 @@ from src.cloud_runtime import (
     cloud_create_hazard_report,
     cloud_delete_hazard_photo,
     cloud_get_hazard_counts,
+    cloud_get_hazard_report,
     cloud_list_hazards,
     cloud_load_hazard_photo_bytes,
     cloud_save_hazard_photo,
@@ -2452,6 +2453,15 @@ def render_hazard_reporting_page(db_status: dict) -> None:
                 st.warning("Selected report could not be found in the central backend.")
             else:
                 st.error(f"Could not load report details: {exc}")
+            return
+    elif use_cloud_db:
+        try:
+            selected_report = cloud_get_hazard_report(int(selected_id))
+        except Exception as exc:
+            st.error(f"Could not load report details from PostgreSQL: {exc}")
+            return
+        if selected_report is None:
+            st.warning("Selected report could not be found in the database.")
             return
     else:
         selected_report = get_hazard_report(int(selected_id), db_path=DB_PATH)
