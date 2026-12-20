@@ -31,9 +31,20 @@ def _is_sqlite(url: str) -> bool:
     return url.strip().lower().startswith("sqlite")
 
 
+def normalize_database_url(database_url: str = DATABASE_URL) -> str:
+    """Normalize plain postgres:// / postgresql:// URLs to use psycopg v3."""
+    url = str(database_url or DATABASE_URL).strip()
+    lowered = url.lower()
+    if lowered.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://"):]
+    if lowered.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+
 def create_db_engine(database_url: str = DATABASE_URL) -> Engine:
     """Create a configured SQLAlchemy engine for SQLite or PostgreSQL."""
-    url = str(database_url or DATABASE_URL).strip()
+    url = normalize_database_url(database_url)
     if _is_sqlite(url):
         engine = create_engine(
             url,

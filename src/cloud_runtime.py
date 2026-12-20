@@ -52,7 +52,7 @@ def get_cloud_repository() -> HazardRepository:
     global _CLOUD_DB_MANAGER
     if _CLOUD_DB_MANAGER is None:
         mgr = DatabaseManager(database_url=DATABASE_URL)
-        mgr.create_tables()
+        mgr.create_schema()
         _CLOUD_DB_MANAGER = mgr
     return HazardRepository(_CLOUD_DB_MANAGER)
 
@@ -77,11 +77,11 @@ def get_cloud_s3_storage() -> Optional[S3StorageProvider]:
 
 
 def cloud_get_hazard_counts() -> Dict[str, int]:
-    return get_cloud_repository().get_counts()
+    return get_cloud_repository().counts()
 
 
 def cloud_list_hazards(category: str = "All", status: str = "All") -> List[dict]:
-    return get_cloud_repository().list_hazards(category=category, status=status)
+    return get_cloud_repository().list(category=category, status=status)
 
 
 def cloud_save_hazard_photo(photo_bytes: bytes, original_name: str) -> str:

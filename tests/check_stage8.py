@@ -571,6 +571,51 @@ def _test_stage_8_5_and_8_6_fastapi_and_worker(tmp: Path) -> None:
         assert (PROJECT_ROOT / req_file).is_file(), f"Missing {req_file}"
 
 
+def _test_postgres_url_and_cloud_runtime_schema(tmp: Path) -> None:
+    import src.cloud_runtime as cr
+    from src.repository import normalize_database_url
+
+    # 1. URL normalization for Supabase/standard PostgreSQL strings.
+    assert normalize_database_url("postgres://u:p@db.example.com:5432/postgres?sslmode=require") == (
+        "postgresql+psycopg://u:p@db.example.com:5432/postgres?sslmode=require"
+    )
+    assert normalize_database_url("postgresql://u:p@db.example.com:5432/postgres") == (
+        "postgresql+psycopg://u:p@db.example.com:5432/postgres"
+    )
+    assert normalize_database_url("postgresql+psycopg://u:p@db.example.com:5432/postgres") == (
+        "postgresql+psycopg://u:p@db.example.com:5432/postgres"
+    )
+    assert normalize_database_url("postgresql+asyncpg://u:p@db.example.com:5432/postgres") == (
+        "postgresql+asyncpg://u:p@db.example.com:5432/postgres"
+    )
+    assert normalize_database_url("sqlite:///data/road_safety.db") == "sqlite:///data/road_safety.db"
+
+    # 2. Cloud runtime schema bootstrap via DatabaseManager.create_schema().
+    cloud_db = tmp / "cloud_schema_test.db"
+    orig_url = cr.DATABASE_URL
+    orig_mgr = cr._CLOUD_DB_MANAGER
+    try:
+        cr.DATABASE_URL = f"sqlite:///{cloud_db.as_posix()}"
+        cr._CLOUD_DB_MANAGER = None
+        counts = cr.cloud_get_hazard_counts()
+        assert counts == {"total": 0, "pending": 0, "verified": 0, "resolved": 0}
+        hid = cr.cloud_create_hazard_report(
+            hazard_type="Pothole",
+            title="Cloud schema test",
+            description="Verifies create_schema() works cleanly",
+        )
+        assert hid > 0
+        assert cr.cloud_get_hazard_counts()["total"] == 1
+        assert len(cr.cloud_list_hazards(category="Pothole", status="Pending")) == 1
+        assert cr.cloud_update_hazard_status(hid, "Verified") is True
+        assert cr.cloud_get_hazard_counts()["verified"] == 1
+    finally:
+        if cr._CLOUD_DB_MANAGER is not None:
+            cr._CLOUD_DB_MANAGER.dispose()
+        cr._CLOUD_DB_MANAGER = orig_mgr
+        cr.DATABASE_URL = orig_url
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp_str:
         tmp = Path(tmp_str)
@@ -579,6 +624,7 @@ def main() -> None:
         _test_stage_8_3_storage_providers(tmp)
         _test_stage_8_4_security_rbac_privacy()
         _test_stage_8_5_and_8_6_fastapi_and_worker(tmp)
+        _test_postgres_url_and_cloud_runtime_schema(tmp)
 
     print("Stage 8 checks PASSED:")
     print("  - 8.1: Isolated ByteTrack concurrency/reset, SQLite WAL+busy_timeout, EXIF strip, bomb guard & temp TTL")
